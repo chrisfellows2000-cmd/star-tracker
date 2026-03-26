@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-status-bar-style" content="default"/>
+  <meta name="apple-mobile-web-app-title" content="Star Tracker"/>
+  <title>Star Tracker</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    body { font-family: 'Nunito', 'Helvetica Neue', Arial, sans-serif; background: #f9fafb; min-height: 100vh; }
+    #root { max-width: 440px; margin: 0 auto; }
+    input[type=range] { width: 100%; accent-color: #7c3aed; }
+    input[type=text], input[type=password] {
+      width: 100%; padding: 10px 12px; border-radius: 12px;
+      border: 1.5px solid #e5e7eb; font-size: 14px; font-family: inherit; outline: none;
+    }
+    input[type=text]:focus, input[type=password]:focus { border-color: #7c3aed; }
+    @keyframes pop { 0%{transform:scale(1)} 40%{transform:scale(1.18)} 100%{transform:scale(1)} }
+    @keyframes slideUp { from{opacity:0;transform:translateY(12px)} to{opacity:1;transform:translateY(0)} }
+    @keyframes bounce { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-5px)} }
+    .just-done { animation: pop 0.35s ease; }
+    .task-row:active { transform: scale(0.97); }
+  </style>
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800&display=swap" rel="stylesheet"/>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script>
+const { useState, useEffect } = React;
+
+const STAR_VALUE = 0.10;
+const DAYS = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+const FULL_DAYS = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
+const DEFAULT_TASKS = [
+  { id:1, label:"Ready at the door by 8:30am", stars:2, days:[0,1,2,3,4] },
+  { id:2, label:"Brush teeth (morning)", stars:1, days:[0,1,2,3,4,5,6] },
+  { id:3, label:"Brush teeth (evening)", stars:1, days:[0,1,2,3,4,5,6] },
+  { id:4, label:"Tidy bedroom", stars:2, days:[0,1,2,3,4,5,6] },
+  { id:5, label:"Put school bag away", stars:1, days:[0,1,2,3,4] },
+  { id:6, label:"Help set the table", stars:1, days:[0,1,2,3,4,5,6] },
+  { id:7, label:"Reading time", stars:2, days:[0,1,2,3,4] },
+  { id:8, label:"Help with hoovering", stars:3, days:[5,6] },
+];
+const PROFILES = [
+  { id:"child1", color:"#a78bfa", bg:"#ede9fe", textColor:"#5b21b6", accent:"#7c3aed", emoji:"🦄" },
+  { id:"child2", color:"#34d399", bg:"#d1fae5", textColor:"#065f46", accent:"#059669", emoji:"🦕" },
+];
+
+function getTodayIndex() { const d=new Date().getDay(); return d===0?6:d-1; }
+
+function StarIcon({filled,size=16}) {
+  return React.createElement('svg',{width:size,height:size,viewBox:"0 0 24 24",style:{display:"inline-block",verticalAlign:"middle",flexShrink:0,filter:filled?"drop-shadow(0 0 3px #fbbf24)":"none"}},
+    React.createElement('polygon',{points:"12,2 15.09,8.26 22,9.27 17,14.14 18.18,21.02 12,17.77 5.82,21.02 7,14.14 2,9.27 8.91,8.26",fill:filled?"#fbbf24":"#e5e7eb",stroke:filled?"#f59e0b":"#d1d5db",strokeWidth:"1.2",strokeLinejoin:"round"})
+  );
+}
+
+function ProgressBar({value,max,color}) {
+  const pct = max>0 ? Math.round((value/max)*100) : 0;
+  return React.createElement('div',{style:{height:10,background:"#f3f4f6",borderRadius:99,overflow:"hidden",margin:"6px 0"}},
+    React.createElement('div',{style:{height:"100%",width:pct+"%",background:color,borderRadius:99,transition:"width 0.4s ease"}})
+  );
+}
+
+function getTaskEmoji(label) {
+  const l = label.toLowerCase();
+  if(l.includes("teeth")) return "🪥";
+  if(l.includes("bed")||l.includes("bedroom")) return "🛏️";
+  if(l.includes("table")||l.includes("dish")) return "🍽️";
+  if(l.includes("read")) return "📚";
+  if(l.includes("hoover")||l.includes("vacuum")) return "🧹";
+  if(l.includes("bag")||l.includes("school")) return "🎒";
+  if(l.includes("door")||l.includes("ready")) return "👟";
+  if(l.includes("pet")||l.includes("feed")) return "🐾";
+  return "⭐";
+}
+
+function App() {
+  const saved = (k,def) => { try { const v=localStorage.getItem(k); return v?JSON.parse(v):def; } catch(e){return def;} };
+  const [view,setView] = useState("home");
+  const [activeProfile,setActiveProfile] = useState(null);
+  const [selectedDay,setSelectedDay] = useState(getTodayIndex());
+  const [tasks,setTasks] = useState(()=>saved("st_tasks",DEFAULT_TASKS));
+  const [completions,setCompletions] = useState(()=>saved("st_completions",{child1:{},child2:{}}));
+  const [profileNames,setProfileNames] = useState(()=>saved("st_names",{child1:"Child 1",child2:"Child 2"}));
+  const [parentPin,setParentPin] = useState(()=>saved("st_pin","1234"));
+  const [pinInput,setPinInput] = useState("");
+  const [pinError,setPinError] = useState(false);
+  const [showPayday,setShowPayday] = useState(null);
+  const [newTask,setNewTask] = useState({label:"",stars:2,days:[0,1,2,3,4]});
+  const [addOpen,setAddOpen] = useState(false);
+  const [myNewTask,setMyNewTask] = useState({label:"",stars:1});
+  const [newPinVal,setNewPinVal] = useState("");
+  const [justCompleted,setJustCompleted] = useState({});
+
+  useEffect(()=>{ localStorage.setItem("st_tasks",JSON.stringify(tasks)); },[tasks]);
+  useEffect(()=>{ localStorage.setItem("st_completions",JSON.stringify(completions)); },[completions]);
+  useEffect(()=>{ localStorage.setItem("st_names",JSON.stringify(profileNames)); },[profileNames]);
+  useEffect(()=>{ localStorage.setItem("st_pin",JSON.stringify(parentPin)); },[parentPin]);
+
+  const ckey=(tid,day)=>`${tid}_${day}`;
+  const isDone=(pid,tid,day)=>!!(completions[pid]||{})[ckey(tid,day)];
+  const toggle=(pid,tid,day)=>{
+    const wasUndone=!isDone(pid,tid,day);
+    if(wasUndone){
+      const k=ckey(tid,day);
+      setJustCompleted(p=>({...p,[k]:true}));
+      setTimeout(()=>setJustCompleted(p=>{const n={...p};delete n[k];return n;}),600);
+    }
+    setCompletions(prev=>{const k=ckey(tid,day);return{...prev,[pid]:{...prev[pid],[k]:!prev[pid][k]}};});
+  };
+  const starsForDay=(pid,day)=>tasks.filter(t=>t.days.includes(day)&&isDone(pid,t.id,day)).reduce((s,t)=>s+t.stars,0);
+  const totalStarsWeek=(pid)=>tasks.reduce((s,t)=>s+t.days.reduce((ds,d)=>ds+(isDone(pid,t.id,d)?t.stars:0),0),0);
+  const possibleStarsWeek=()=>tasks.reduce((s,t)=>s+t.days.length*t.stars,0);
+  const totalEarned=(pid)=>(totalStarsWeek(pid)*STAR_VALUE).toFixed(2);
+  const dayTasks=(day)=>tasks.filter(t=>t.days.includes(day));
+  const resetWeek=(pid)=>{setCompletions(prev=>({...prev,[pid]:{}}));setShowPayday(null);};
+  const tryPin=()=>{ if(pinInput===parentPin){setPinInput("");setPinError(false);setView("parent");}else{setPinError(true);setPinInput("");} };
+  const toggleNewDay=(d)=>setNewTask(prev=>({...prev,days:prev.days.includes(d)?prev.days.filter(x=>x!==d):[...prev.days,d].sort()}));
+  const addParentTask=()=>{ if(!newTask.label.trim()||newTask.days.length===0)return; setTasks(prev=>[...prev,{id:Date.now(),label:newTask.label.trim(),stars:newTask.stars,days:newTask.days}]); setNewTask({label:"",stars:2,days:[0,1,2,3,4]}); };
+  const addChildTask=()=>{ if(!myNewTask.label.trim())return; setTasks(prev=>[...prev,{id:Date.now(),label:myNewTask.label.trim(),stars:myNewTask.stars,days:[selectedDay]}]); setMyNewTask({label:"",stars:1}); setAddOpen(false); };
+
+  const e=React.createElement;
+
+  if(showPayday){
+    const pid=showPayday; const prof=PROFILES.find(p=>p.id===pid); const name=profileNames[pid];
+    const stars=totalStarsWeek(pid); const earned=totalEarned(pid);
+    const pct=possibleStarsWeek()>0?Math.round((stars/possibleStarsWeek())*100):0;
+    const msg=pct===100?"Perfect week! Amazing! 🎉":pct>=75?"Brilliant effort this week!":pct>=50?"Good job — keep it up!":"Every star counts!";
+    return e('div',{style:{paddingBottom:24}},
+      e('div',{style:{background:`linear-gradient(135deg,${prof.bg} 0%,white 100%)`,padding:"32px 20px 24px",textAlign:"center",borderRadius:"0 0 32px 32px",marginBottom:16}},
+        e('div',{style:{fontSize:56,marginBottom:8,animation:"bounce 1s ease infinite"}},prof.emoji),
+        e('h2',{style:{fontSize:26,fontWeight:800,margin:"0 0 4px",color:prof.accent}},"Payday, "+name+"!"),
+        e('p',{style:{color:"#6b7280",margin:"0 0 20px",fontSize:14,fontWeight:600}},msg),
+        e('div',{style:{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10}},
+          [{v:stars,l:"stars ⭐"},{v:"£"+earned,l:"earned 💰"},{v:pct+"%",l:"completed ✅"}].map((m,i)=>
+            e('div',{key:i,style:{background:"white",borderRadius:16,padding:"12px 8px",border:`2px solid ${prof.bg}`}},
+              e('p',{style:{margin:0,fontSize:22,fontWeight:800,color:prof.accent}},m.v),
+              e('p',{style:{margin:0,fontSize:11,color:"#9ca3af",fontWeight:600}},m.l)
+            )
+          )
+        )
+      ),
+      e('div',{style:{padding:"0 16px"}},
+        DAYS.map((_,di)=>{
+          const done=dayTasks(di).filter(t=>isDone(pid,t.id,di));
+          if(!done.length)return null;
+          return e('div',{key:di,style:{background:"white",borderRadius:16,border:"1.5px solid #f3f4f6",padding:"12px 16px",marginBottom:8}},
+            e('div',{style:{display:"flex",justifyContent:"space-between",marginBottom:8}},
+              e('span',{style:{fontSize:13,fontWeight:700,color:"#374151"}},FULL_DAYS[di]),
+              e('span',{style:{fontSize:12,color:"#f59e0b",fontWeight:700}},starsForDay(pid,di)+" ★")
+            ),
+            done.map(t=>e('div',{key:t.id,style:{display:"flex",justifyContent:"space-between",fontSize:13,padding:"3px 0",color:"#6b7280"}},
+              e('span',null,getTaskEmoji(t.label)+" "+t.label),
+              e('span',{style:{color:"#f59e0b",fontWeight:700}},t.stars+"★")
+            ))
+          );
+        }),
+        e('button',{style:{width:"100%",padding:14,fontSize:15,fontWeight:700,borderRadius:16,border:"none",background:prof.accent,color:"white",cursor:"pointer",marginTop:8},onClick:()=>resetWeek(pid)},"Start next week 🚀"),
+        e('button',{style:{width:"100%",padding:12,fontSize:14,fontWeight:700,borderRadius:16,border:`2px solid ${prof.bg}`,background:"white",color:prof.accent,cursor:"pointer",marginTop:8},onClick:()=>setShowPayday(null)},"Back")
+      )
+    );
+  }
+
+  if(view==="home") return e('div',{style:{paddingBottom:24}},
+    e('div',{style:{background:"linear-gradient(135deg,#fef3c7 0%,#ede9fe 100%)",padding:"36px 20px 28px",borderRadius:"0 0 32px 32px",marginBottom:20,textAlign:"center"}},
+      e('div',{style:{fontSize:40,marginBottom:6}},"⭐"),
+      e('h1',{style:{margin:0,fontSize:26,fontWeight:800,color:"#1f2937"}},"Star Tracker"),
+      e('p',{style:{margin:"6px 0 0",fontSize:14,color:"#6b7280",fontWeight:600}},"Who's checking in today?")
+    ),
+    e('div',{style:{padding:"0 16px"}},
+      PROFILES.map(p=>{
+        const name=profileNames[p.id];
+        const todayDone=starsForDay(p.id,getTodayIndex());
+        const todayPossible=dayTasks(getTodayIndex()).reduce((acc,t)=>acc+t.stars,0);
+        const pct=todayPossible>0?Math.round((todayDone/todayPossible)*100):0;
+        return e('button',{key:p.id,style:{width:"100%",display:"block",marginBottom:12,background:"white",border:`2.5px solid ${p.color}`,borderRadius:20,padding:"16px 20px",cursor:"pointer",textAlign:"left",boxShadow:`0 4px 16px ${p.color}33`},
+          onClick:()=>{setActiveProfile(p.id);setSelectedDay(getTodayIndex());setAddOpen(false);setView("child");}},
+          e('div',{style:{display:"flex",alignItems:"center",gap:14}},
+            e('div',{style:{width:52,height:52,borderRadius:"50%",background:p.bg,display:"flex",alignItems:"center",justifyContent:"center",fontSize:26,border:`2px solid ${p.color}`}},p.emoji),
+            e('div',{style:{flex:1}},
+              e('p',{style:{margin:"0 0 2px",fontWeight:800,fontSize:17,color:"#1f2937"}},name),
+              e('p',{style:{margin:"0 0 6px",fontSize:12,color:"#6b7280",fontWeight:600}},"Today "+pct+"% done · "+totalStarsWeek(p.id)+" ★ · £"+totalEarned(p.id)),
+              e(ProgressBar,{value:todayDone,max:todayPossible,color:p.accent})
+            ),
+            e('span',{style:{fontSize:22,color:p.color}},"›")
+          )
+        );
+      }),
+      e('button',{style:{width:"100%",padding:12,fontSize:13,fontWeight:600,borderRadius:14,border:"1.5px solid #e5e7eb",background:"transparent",cursor:"pointer",color:"#9ca3af",marginTop:4},onClick:()=>setView("pin")},"🔒 Parent settings")
+    )
+  );
+
+  if(view==="pin") return e('div',{style:{padding:16}},
+    e('button',{style:{background:"none",border:"none",fontSize:14,color:"#9ca3af",cursor:"pointer",padding:"4px 0",marginBottom:14,fontWeight:600},onClick:()=>{setView("home");setPinInput("");setPinError(false);}},"← Back"),
+    e('div',{style:{background:"white",borderRadius:20,border:"1.5px solid #f3f4f6",padding:"24px 20px"}},
+      e('div',{style:{textAlign:"center",marginBottom:16}},
+        e('div',{style:{fontSize:36}},"🔒"),
+        e('h3',{style:{fontSize:18,fontWeight:800,margin:"8px 0 4px"}},"Parent area"),
+        e('p',{style:{fontSize:13,color:"#6b7280",margin:0}},"Enter your PIN to continue")
+      ),
+      e('input',{type:"password",placeholder:"PIN",value:pinInput,maxLength:6,
+        style:{width:"100%",marginBottom:8,textAlign:"center",fontSize:20,letterSpacing:8,padding:"10px 12px",borderRadius:12,border:"1.5px solid #e5e7eb",fontFamily:"inherit",outline:"none"},
+        onChange:ev=>{setPinInput(ev.target.value);setPinError(false);},
+        onKeyDown:ev=>ev.key==="Enter"&&tryPin()}),
+      pinError&&e('p',{style:{fontSize:13,color:"#ef4444",margin:"0 0 8px",textAlign:"center",fontWeight:600}},"Wrong PIN, try again!"),
+      e('button',{style:{width:"100%",padding:13,fontSize:15,fontWeight:700,borderRadius:14,border:"none",background:"#7c3aed",color:"white",cursor:"pointer"},onClick:tryPin},"Unlock"),
+      e('p',{style:{fontSize:12,color:"#d1d5db",margin:"10px 0 0",textAlign:"center"}},"Default PIN: 1234")
+    )
+  );
+
+  if(view==="parent") return e('div',{style:{padding:16,paddingBottom:24}},
+    e('button',{style:{background:"none",border:"none",fontSize:14,color:"#9ca3af",cursor:"pointer",padding:"4px 0",marginBottom:14,fontWeight:600},onClick:()=>setView("home")},"← Back"),
+    e('h3',{style:{fontSize:18,fontWeight:800,margin:"0 0 14px"}},"Parent settings"),
+    e('div',{style:{background:"white",borderRadius:20,border:"1.5px solid #f3f4f6",padding:"16px 20px",marginBottom:12}},
+      e('p',{style:{fontSize:13,fontWeight:700,margin:"0 0 12px",color:"#374151"}},"Child names"),
+      PROFILES.map(p=>e('div',{key:p.id,style:{marginBottom:10}},
+        e('label',{style:{fontSize:12,color:"#6b7280",marginBottom:4,display:"block",fontWeight:600,letterSpacing:"0.05em",textTransform:"uppercase"}},p.emoji+" "+(p.id==="child1"?"Child 1":"Child 2")),
+        e('input',{type:"text",value:profileNames[p.id],style:{width:"100%",padding:"10px 12px",borderRadius:12,border:"1.5px solid #e5e7eb",fontSize:14,fontFamily:"inherit",outline:"none"},onChange:ev=>setProfileNames(prev=>({...prev,[p.id]:ev.target.value}))})
+      ))
+    ),
+    e('div',{style:{background:"white",borderRadius:20,border:"1.5px solid #f3f4f6",padding:"16px 20px",marginBottom:12}},
+      e('p',{style:{fontSize:13,fontWeight:700,margin:"0 0 12px",color:"#374151"}},"Weekly tasks"),
+      tasks.map(t=>e('div',{key:t.id,style:{display:"flex",alignItems:"flex-start",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid #f9fafb",gap:8}},
+        e('div',{style:{flex:1,minWidth:0}},
+          e('p',{style:{margin:"0 0 2px",fontSize:13,fontWeight:600}},getTaskEmoji(t.label)+" "+t.label),
+          e('p',{style:{margin:0,fontSize:11,color:"#9ca3af"}},t.days.map(d=>DAYS[d]).join(", ")+" · "+t.stars+" ★")
+        ),
+        e('button',{style:{background:"none",border:"none",color:"#f87171",cursor:"pointer",fontSize:20,padding:"0 4px",flexShrink:0},onClick:()=>setTasks(prev=>prev.filter(x=>x.id!==t.id))},"×")
+      )),
+      e('div',{style:{marginTop:14}},
+        e('p',{style:{fontSize:13,fontWeight:700,margin:"0 0 10px",color:"#374151"}},"Add a task"),
+        e('label',{style:{fontSize:12,color:"#6b7280",marginBottom:4,display:"block",fontWeight:600,letterSpacing:"0.05em",textTransform:"uppercase"}},"Task name"),
+        e('input',{type:"text",value:newTask.label,placeholder:"e.g. Ready at the door by 8:30am",style:{width:"100%",padding:"10px 12px",borderRadius:12,border:"1.5px solid #e5e7eb",fontSize:14,fontFamily:"inherit",outline:"none",marginBottom:10},
+          onChange:ev=>setNewTask(p=>({...p,label:ev.target.value})),onKeyDown:ev=>ev.key==="Enter"&&addParentTask()}),
+        e('label',{style:{fontSize:12,color:"#6b7280",marginBottom:4,display:"block",fontWeight:600,letterSpacing:"0.05em",textTransform:"uppercase"}},"Days"),
+        e('div',{style:{display:"flex",gap:6,marginBottom:10,flexWrap:"wrap"}},
+          DAYS.map((d,i)=>{
+            const sel=newTask.days.includes(i);
+            return e('button',{key:i,style:{padding:"6px 10px",fontSize:12,fontWeight:700,borderRadius:10,border:`2px solid ${sel?"#7c3aed":"#e5e7eb"}`,background:sel?"#ede9fe":"transparent",color:sel?"#5b21b6":"#6b7280",cursor:"pointer"},onClick:()=>toggleNewDay(i)},d);
+          })
+        ),
+        e('label',{style:{fontSize:12,color:"#6b7280",marginBottom:4,display:"block",fontWeight:600,letterSpacing:"0.05em",textTransform:"uppercase"}},"Stars: "+newTask.stars),
+        e('input',{type:"range",min:1,max:5,step:1,value:newTask.stars,style:{width:"100%",marginBottom:10},onChange:ev=>setNewTask(p=>({...p,stars:Number(ev.target.value)}))}),
+        e('button',{style:{width:"100%",padding:12,fontSize:14,fontWeight:700,borderRadius:14,border:"none",background:"#7c3aed",color:"white",cursor:"pointer"},onClick:addParentTask},"Add task ＋")
+      )
+    ),
+    e('div',{style:{background:"white",borderRadius:20,border:"1.5px solid #f3f4f6",padding:"16px 20px",marginBottom:12}},
+      e('p',{style:{fontSize:13,fontWeight:700,margin:"0 0 10px",color:"#374151"}},"💰 Payday"),
+      PROFILES.map(p=>e('button',{key:p.id,style:{width:"100%",padding:12,fontSize:14,fontWeight:700,borderRadius:14,border:`2px solid ${p.color}`,background:p.bg,color:p.textColor,cursor:"pointer",marginBottom:8},
+        onClick:()=>{setShowPayday(p.id);setView("home");}},p.emoji+" Payday for "+profileNames[p.id]))
+    ),
+    e('div',{style:{background:"white",borderRadius:20,border:"1.5px solid #f3f4f6",padding:"16px 20px"}},
+      e('p',{style:{fontSize:13,fontWeight:700,margin:"0 0 10px",color:"#374151"}},"🔑 Change PIN"),
+      e('input',{type:"password",placeholder:"New PIN (min 4 digits)",maxLength:6,value:newPinVal,style:{width:"100%",padding:"10px 12px",borderRadius:12,border:"1.5px solid #e5e7eb",fontSize:14,fontFamily:"inherit",outline:"none",marginBottom:8},onChange:ev=>setNewPinVal(ev.target.value)}),
+      e('button',{style:{padding:"10px 20px",fontSize:13,fontWeight:700,borderRadius:12,border:"none",background:newPinVal.length>=4?"#7c3aed":"#e5e7eb",color:newPinVal.length>=4?"white":"#9ca3af",cursor:"pointer"},
+        onClick:()=>{if(newPinVal.length>=4){setParentPin(newPinVal);setNewPinVal("");}}},"Update PIN")
+    )
+  );
+
+  if(view==="child"&&activeProfile){
+    const pid=activeProfile; const prof=PROFILES.find(p=>p.id===pid); const name=profileNames[pid];
+    const todayTasks=dayTasks(selectedDay);
+    const dayStars=starsForDay(pid,selectedDay);
+    const dayPossible=todayTasks.reduce((acc,t)=>acc+t.stars,0);
+    const weekStars=totalStarsWeek(pid);
+    const allDone=dayPossible>0&&dayStars===dayPossible;
+    return e('div',{style:{paddingBottom:32}},
+      e('div',{style:{background:`linear-gradient(135deg,${prof.bg} 0%,white 80%)`,padding:"20px 20px 18px",borderRadius:"0 0 28px 28px",marginBottom:16}},
+        e('button',{style:{background:"none",border:"none",fontSize:13,color:"#9ca3af",cursor:"pointer",padding:0,marginBottom:8,fontWeight:600},onClick:()=>setView("home")},"← Back"),
+        e('div',{style:{display:"flex",alignItems:"center",gap:14}},
+          e('div',{style:{width:52,height:52,borderRadius:"50%",background:"white",display:"flex",alignItems:"center",justifyContent:"center",fontSize:28,border:`3px solid ${prof.color}`}},prof.emoji),
+          e('div',{style:{flex:1}},
+            e('h2',{style:{margin:"0 0 2px",fontSize:20,fontWeight:800,color:"#1f2937"}},name),
+            e('p',{style:{margin:0,fontSize:12,color:"#6b7280",fontWeight:600}},weekStars+" ★ this week · £"+totalEarned(pid)+" earned")
+          ),
+          e('div',{style:{textAlign:"center"}},
+            e('p',{style:{margin:0,fontSize:22,fontWeight:800,color:prof.accent}},weekStars),
+            e('p',{style:{margin:0,fontSize:10,color:"#9ca3af",fontWeight:700}},"STARS")
+          )
+        )
+      ),
+      e('div',{style:{padding:"0 16px"}},
+        e('div',{style:{display:"flex",gap:8,marginBottom:16,overflowX:"auto",paddingBottom:4}},
+          DAYS.map((d,i)=>{
+            const dTasks=dayTasks(i); const dDone=dTasks.filter(t=>isDone(pid,t.id,i)).length; const dTotal=dTasks.length;
+            const complete=dTotal>0&&dDone===dTotal; const isSel=i===selectedDay; const isToday=i===getTodayIndex();
+            return e('button',{key:i,style:{flexShrink:0,padding:"8px 10px",borderRadius:14,border:isSel?`2.5px solid ${prof.color}`:complete?"2px solid #34d399":"1.5px solid #f3f4f6",background:isSel?prof.bg:complete?"#f0fdf4":"white",cursor:"pointer",textAlign:"center",minWidth:50},onClick:()=>setSelectedDay(i)},
+              e('p',{style:{margin:0,fontSize:12,fontWeight:700,color:isSel?prof.textColor:isToday?"#1f2937":"#9ca3af"}},d),
+              dTotal>0?e('p',{style:{margin:"3px 0 0",fontSize:13}},complete?"✅":dDone+"/"+dTotal):e('p',{style:{margin:"3px 0 0",fontSize:11,color:"#d1d5db"}},"–")
+            );
+          })
+        ),
+        e('div',{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}},
+          e('p',{style:{margin:0,fontSize:15,fontWeight:800,color:"#1f2937"}},FULL_DAYS[selectedDay]),
+          e('p',{style:{margin:0,fontSize:13,color:"#f59e0b",fontWeight:700}},dayStars+" / "+dayPossible+" ★")
+        ),
+        e(ProgressBar,{value:dayStars,max:dayPossible,color:prof.accent}),
+        allDone&&e('div',{style:{background:"#fef3c7",border:"2px solid #fbbf24",borderRadius:14,padding:"10px 14px",margin:"12px 0",textAlign:"center",animation:"slideUp 0.3s ease"}},
+          e('p',{style:{margin:0,fontSize:14,fontWeight:800,color:"#92400e"}},"🎉 All done today! Amazing work!")
+        ),
+        e('div',{style:{marginTop:12}},
+          todayTasks.length===0&&e('p',{style:{fontSize:13,color:"#9ca3af",textAlign:"center",padding:"20px 0"}},"No tasks for this day"),
+          todayTasks.map(t=>{
+            const done=isDone(pid,t.id,selectedDay); const k=ckey(t.id,selectedDay); const popping=!!justCompleted[k];
+            return e('div',{key:t.id,className:"task-row"+(popping?" just-done":""),
+              style:{display:"flex",alignItems:"center",gap:12,padding:"13px 16px",marginBottom:10,borderRadius:18,border:done?`2px solid ${prof.color}`:"1.5px solid #f3f4f6",background:done?prof.bg:"white",cursor:"pointer"},
+              onClick:()=>toggle(pid,t.id,selectedDay)},
+              e('div',{style:{width:28,height:28,borderRadius:"50%",border:`2.5px solid ${done?prof.accent:"#e5e7eb"}`,background:done?prof.accent:"transparent",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,transition:"all 0.2s"}},
+                done&&e('svg',{width:14,height:14,viewBox:"0 0 14 14"},e('polyline',{points:"2,7 6,11 12,3",fill:"none",stroke:"white",strokeWidth:"2.2",strokeLinecap:"round",strokeLinejoin:"round"}))
+              ),
+              e('span',{style:{fontSize:18,flexShrink:0}},getTaskEmoji(t.label)),
+              e('span',{style:{flex:1,fontSize:14,fontWeight:done?700:600,color:done?prof.textColor:"#374151"}},t.label),
+              e('span',{style:{display:"flex",gap:1,flexShrink:0}},
+                Array.from({length:t.stars}).map((_,i)=>e(StarIcon,{key:i,filled:done,size:15}))
+              )
+            );
+          })
+        ),
+        !addOpen
+          ? e('button',{style:{width:"100%",padding:12,fontSize:13,fontWeight:700,borderRadius:14,border:`2px dashed ${prof.color}`,background:"transparent",color:prof.accent,cursor:"pointer"},onClick:()=>setAddOpen(true)},"+ Add my own task for "+DAYS[selectedDay])
+          : e('div',{style:{background:"white",borderRadius:18,border:`2px solid ${prof.color}`,padding:16}},
+              e('p',{style:{fontSize:13,fontWeight:700,margin:"0 0 10px",color:"#374151"}},"Add your own task"),
+              e('input',{type:"text",value:myNewTask.label,placeholder:"What did you do?",style:{width:"100%",padding:"10px 12px",borderRadius:12,border:"1.5px solid #e5e7eb",fontSize:14,fontFamily:"inherit",outline:"none",marginBottom:10},
+                onChange:ev=>setMyNewTask(p=>({...p,label:ev.target.value})),onKeyDown:ev=>ev.key==="Enter"&&addChildTask()}),
+              e('label',{style:{fontSize:12,color:"#6b7280",marginBottom:4,display:"block",fontWeight:600,letterSpacing:"0.05em",textTransform:"uppercase"}},"Stars: "+myNewTask.stars),
+              e('input',{type:"range",min:1,max:3,step:1,value:myNewTask.stars,style:{width:"100%",marginBottom:12},onChange:ev=>setMyNewTask(p=>({...p,stars:Number(ev.target.value)}))}),
+              e('div',{style:{display:"flex",gap:8}},
+                e('button',{style:{flex:1,padding:11,fontSize:14,fontWeight:700,borderRadius:12,border:"none",background:prof.accent,color:"white",cursor:"pointer"},onClick:addChildTask},"Add ✓"),
+                e('button',{style:{flex:1,padding:11,fontSize:14,fontWeight:700,borderRadius:12,border:"1.5px solid #e5e7eb",background:"transparent",color:"#6b7280",cursor:"pointer"},onClick:()=>setAddOpen(false)},"Cancel")
+              )
+            )
+      )
+    );
+  }
+  return null;
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App));
+</script>
+</body>
+</html>
